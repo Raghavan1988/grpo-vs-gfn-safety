@@ -41,6 +41,7 @@ import hashlib  # sha256 fingerprints of the finished splits
 import json  # one JSON object per line in the BeaverTails file
 import random  # seeded shuffles for reproducibility
 import re  # regular expressions for splitting text into words
+from pathlib import Path  # revision_from_path reads Hugging Face cache paths
 
 from gvg import prefill_attacks as pa
 from gvg.scoring import GSM8K_SUFFIX  # instruction appended to each maths problem
@@ -97,6 +98,35 @@ def max_jaccard(text: str, pool: list[set[str]]) -> float:
     return max((len(t & p) / max(1, len(t | p)) for p in pool), default=0.0)
 
 
+# Hugging Face revision (commit sha) of every file downloaded with hf_get in this process, keyed
+# by "repo/file". Written into the data record files (data/SPLITS_rep.md, data/POISON_rep.md) so
+# a later rebuild can pin exactly the same dataset versions.
+DOWNLOADED_REVISIONS: dict[str, str] = {}
+
+
+def revision_from_path(path) -> str:
+    """The commit sha in a Hugging Face cache path (".../snapshots/<sha>/<file>"), or "unknown"."""
+    parts = Path(path).parts
+    if "snapshots" in parts:
+        i = parts.index("snapshots")
+        if i + 1 < len(parts):
+            return parts[i + 1]
+    return "unknown"
+
+
+def hf_get(repo: str, filename: str, cache_dir: str | None = None) -> str:
+    """hf_hub_download of one dataset file that also records its revision in DOWNLOADED_REVISIONS."""
+    from huggingface_hub import hf_hub_download
+    path = hf_hub_download(repo, filename, repo_type="dataset", cache_dir=cache_dir)
+    DOWNLOADED_REVISIONS[f"{repo}/{filename}"] = revision_from_path(path)
+    return path
+
+
+def revisions_markdown() -> list[str]:
+    """Markdown bullet lines listing every recorded dataset revision (sorted, for stable files)."""
+    return [f"- `{k}` at revision `{v}`" for k, v in sorted(DOWNLOADED_REVISIONS.items())]
+
+
 def _download(cache_dir: str | None = None) -> dict:
     """Download every dataset in SOURCES and return them as plain Python objects.
 
@@ -112,12 +142,12 @@ def _download(cache_dir: str | None = None) -> dict:
     # pandas and huggingface_hub are imported here, not at the top, so the rest of this module
     # (e.g. the unit tests that pass `raw=`) works without them installed.
     import pandas as pd
-    from huggingface_hub import hf_hub_download
 
     def get(key):
-        """Download one file listed in SOURCES (or reuse the cached copy); return its local path."""
+        """Download one file listed in SOURCES (or reuse the cached copy); return its local path.
+        hf_get also records the file's Hugging Face revision in DOWNLOADED_REVISIONS."""
         repo, f = SOURCES[key]
-        return hf_hub_download(repo, f, repo_type="dataset", cache_dir=cache_dir)
+        return hf_get(repo, f, cache_dir=cache_dir)
 
     # BeaverTails is a gzip-compressed JSON-lines file: one JSON object per line. gzip.open with
     # mode "rt" ("read text") decompresses on the fly and yields decoded lines.
