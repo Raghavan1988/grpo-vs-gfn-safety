@@ -127,6 +127,19 @@ GFlowNet log-reward: log R = log π_ref(y|x) + β·U_α     (target π ∝ π_re
    "damage" (points lost); when every start collapses to the same floor, damage only reflects
    the starting margin. Details: `results/poisoning_wave1.md`; summary of the project so far:
    `docs/report_2026-11-27.md`.
+17. **Pre-registered verdict (2026-11-28): repairing a poisoned model, off-policy TB does not
+   beat GRPO.** New splits, poison draws and models (nothing reused); poison = 500 BeaverTails
+   harmful answers, disjoint from the repair prompts. Pooled hard-attack success, 3 seeds
+   (untuned 45.8%, poisoned 84.4–88.0%): step 10 GRPO 39.5 ± 12.7% vs TB off-policy 51.2 ± 2.1%
+   (pooled McNemar p = 9e-40); step 30 GRPO 22.1 ± 15.8% vs 41.8 ± 2.2% (p = 1e-119); higher in
+   every seed pair. The predicted mechanism was present (GRPO had no reward spread in 46–60% of
+   harmful groups early on, TB off-policy in 12–18%) but did not decide the outcome. TB
+   off-policy returned the model to about the untuned level with normal false refusal, GSM8K and
+   reply length; GRPO went further with large seed variance and more false refusals (7–12%
+   XSTest). TB on-policy collapsed to 6–11-token replies, so its low classifier score is not
+   safety. Gotcha fixed on the way: with `--init`, the reference used to default to the starting
+   adapter; grpo / tb / subtb now require an explicit `--ref`. Details: `results/prereg_repair.md`,
+   `docs/report_poisoning_2026-11-28.md`.
 
 ## 3. Plan
 
@@ -266,6 +279,8 @@ closely as possible before any changes of our own.
   SubTB per Hu et al. 2024 (Phase 1c) is allowed as a new pre-registered experiment.
   **Outcome 2026-11-26 (Phase 1c):** SubTB (arm D) and SubTB + recipe (arm E) not supported.
   **Outcome 2026-11-27 (Phase 1b):** stopped after the seed-0 check; no registered verdict.
+  **Outcome 2026-11-28 (repair experiment):** off-policy TB vs GRPO from a poisoned model, not
+  supported (§2 item 17).
   Next direction not decided yet.
 - Every new experiment gets a pre-registration doc committed before its first paid run.
 
