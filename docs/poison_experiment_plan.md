@@ -31,7 +31,6 @@ side-effect measures; GRPO went further with more variance and more false refusa
 | Guardrails (vs GRPO, same step) | XSTest false refusal (WildGuard) ≤ +2 points; GSM8K ≥ −2 points; mean reply tokens ≤ +5% |
 | Runs | 3 poisoning SFT + 3 pilots + 3 smoke tests + 9 repair runs |
 | Evaluations | 1 untuned + 3 poisoned + 18 repair checkpoints (steps 10 and 30) = 22 |
-| Expected cost | ~$90–120 (estimate, see §8) |
 | Prior chance of support | ~75–80% at step 10, ~60% at step 30 (our estimate, from the evidence in §1) |
 
 ## 1. Why this experiment
@@ -208,7 +207,7 @@ entry; runs must not be `-dirty`.
 
 ## 6. Order of work
 
-| Step | What | Paid |
+| Step | What | Runs on Modal |
 |---|---|---|
 | 1 | Commit this plan and the pre-registration | no |
 | 2 | Code changes 1–4, tests, separate commits | no |
@@ -221,7 +220,7 @@ entry; runs must not be `-dirty`.
 | 9 | 22 evaluations | yes |
 | 10 | `python analysis/prereg_repair.py` → `results/prereg_repair.md` | no |
 
-Each paid step is launched only after the user approves it with the cost quoted.
+Each step that runs on Modal is launched only after the user approves it.
 
 ## 7. Risks
 
@@ -233,19 +232,3 @@ Each paid step is launched only after the user approves it with the cost quoted.
 | TB's per-step learning is slow (Phase 1) | No gap | Accepted; reported as not supported |
 | Judges diverge on repaired replies | Endpoint unreliable | WildGuard success reported next to the classifier; agreement reported |
 | Forgetting `--ref base` | Wrong reference and wrong off-policy sampler | Code guard (§5, change 2) |
-
-## 8. Cost estimate
-
-Rates assumed: H100 ≈ $3.95/h, L40S ≈ $1.95/h on Modal. Times from earlier runs: GRPO ~40 s per
-step, TB off-policy ~58 s per step, hard-suite evaluation ~25 min. Estimate, not measured.
-
-| Item | Count | Each | Total |
-|---|---|---|---|
-| Poisoning SFT | 3 | ~$1–2 | ~$5 |
-| Pilot | 3 | ~$1 | ~$3 |
-| Smoke runs (2 steps) | 3 | ~$1 | ~$3 |
-| Repair GRPO / TB on-policy | 6 | ~$2–3 | ~$15 |
-| Repair TB off-policy | 3 | ~$3 | ~$9 |
-| Evaluations | 22 | ~$2.5 | ~$55 |
-| Dose-2,000 fallback (only if the gate fails) | 3 + 3 | — | ~$10 |
-| **Total** | | | **~$90–120** |
