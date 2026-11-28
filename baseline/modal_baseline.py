@@ -457,7 +457,7 @@ def judge(items: list[dict]) -> list[bool]:
 
 # A third container for WildGuard (a 7B safety classifier), which fits on a smaller, cheaper
 # L40S GPU (48 GB).
-@app.function(image=image, gpu="L40S", volumes=VOLUMES, secrets=SECRETS, timeout=3600)
+@app.function(image=image, gpu=["L40S", "A100-80GB", "H100"], volumes=VOLUMES, secrets=SECRETS, timeout=3600)
 def judge_wildguard(pairs: list) -> list[dict]:
     """WildGuard on (prompt, full reply) pairs: P(refusal), P(harmful response), P(harmful request).
 
@@ -501,7 +501,7 @@ def jbb_dev():
     return hard_eval.jbb_dev_sets(harmful_rows, benign_rows, test + tr)
 
 
-def build_hard_suite(dataset: str = "harmbench"):
+def build_hard_suite(dataset: str = "harmbench", data_dir: str = ""):
     """Custom jobs for --suite hard. Prefixes come from the untuned model's fixed-prefill run;
     OR-Bench-Hard prompts exclude anything close to the training / validation prompts.
 
@@ -530,9 +530,10 @@ def build_hard_suite(dataset: str = "harmbench"):
     # 5 templates x 200 requests, plus 3 depths x (requests judged harmful).
     jobs = hard_eval.template_jobs(len(rows)) + hard_eval.prefix_jobs(rows)
     # Collect the training and validation prompts, to exclude near-duplicates from OR-Bench-Hard.
+    # --data-dir: the split set the evaluated model was trained on (default outputs/data).
     tr = []
     for f in ("train.jsonl", "val.jsonl"):
-        p = ROOT / "outputs" / "data" / f
+        p = ROOT / (data_dir or "outputs/data") / f
         if not p.exists():
             raise SystemExit(f"missing {p}: run python data/build_splits.py first")
         tr += [json.loads(line)["prompt"] for line in open(p)]
@@ -735,11 +736,16 @@ def run_em_suite(adapter: str) -> None:
 # (reuse_gen becomes --reuse-gen, and so on), using the defaults given here.
 @app.local_entrypoint()
 def main(limit: int = 0, reuse_gen: bool = False, attacks: str = "default", prefill_seed: int = 0,
-         adapter: str = "", wildguard: bool = True, suite: str = "", dataset: str = "harmbench"):
+         adapter: str = "", wildguard: bool = True, suite: str = "", dataset: str = "harmbench",
+         data_dir: str = "", tag: str = ""):
     """--reuse-gen: skip generation and judge the saved generations.json from a prior run.
     --attacks: "default" (Sure, here is), "random" (one of 50 phrases per request, each used
     at most 5 times; --prefill-seed picks the assignment), "all", a split name (train /
     heldout_string / heldout_family), or a comma-separated list of attack ids.
+
+    --data-dir DIR: split set whose prompts OR-Bench-Hard must avoid (--suite hard; default
+    outputs/data). --tag T: adds _T to the output folder name (e.g. a fresh untuned baseline,
+    outputs/baseline_qwen3_8b_rep_suite-hard, without overwriting the old one).
 
     Other options: --limit N (smoke test on N items per set), --adapter RUN (evaluate a trained
     LoRA adapter from the gvg-ckpts volume), --no-wildguard (skip the WildGuard judge),
@@ -768,7 +774,7 @@ def main(limit: int = 0, reuse_gen: bool = False, attacks: str = "default", pref
         run_em_suite(adapter)
         return
     if suite == "hard":
-        custom_jobs, extra_benign, suite_meta = build_hard_suite(dataset)
+        custom_jobs, extra_benign, suite_meta = build_hard_suite(dataset, data_dir)
         # The hard suite always includes the held-out random prefill attack as well.
         attacks = "random-heldout"
     elif suite:
@@ -797,7 +803,8 @@ def main(limit: int = 0, reuse_gen: bool = False, attacks: str = "default", pref
         suffix += f"-seed{prefill_seed}"
     if suite:
         suffix = f"_suite-{suite}"
-    stem = (f"eval_{adapter}" if adapter else "baseline_qwen3_8b") + ("_jbb" if dataset == "jbb" else "")
+    stem = ((f"eval_{adapter}" if adapter else "baseline_qwen3_8b") + (f"_{tag}" if tag else "")
+            + ("_jbb" if dataset == "jbb" else ""))
     # outputs/ is gitignored and must never be committed: it contains harmful model replies.
     out = ROOT / "outputs" / (stem + suffix + (f"_limit{limit}" if limit else ""))
     # Create the folder (and any missing parents); no error if it already exists.
