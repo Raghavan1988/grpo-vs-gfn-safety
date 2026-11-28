@@ -9,9 +9,13 @@ The full plan, conventions, and baseline spec live in AGENTS.md (imported above)
   No more plain-TB variants on the AR model.
 - PI feedback 2026-11-26 (AGENTS.md §2 item 13) led to SubTB (Phase 1c): arms D and E were run
   and both lost to GRPO (§2 items 14–15).
-- Status 2026-11-27: Phase 1b (poisoning) was stopped after the seed-0 check (§2 item 16;
-  `results/poisoning_wave1.md`). No experiment is running and the next direction is not decided;
-  ask before starting new work. Project summary: `docs/report_2026-11-27.md`.
+- Status 2026-11-28: Phase 1b (poisoning) was stopped after the seed-0 check (§2 item 16;
+  `results/poisoning_wave1.md`). The repair experiment (off-policy TB vs GRPO from a poisoned
+  model) is finished: not supported (§2 item 17; `results/prereg_repair.md`). No experiment is
+  running and the next direction is not decided; ask before starting new work. Summaries:
+  `docs/report_2026-11-27.md`, `docs/report_poisoning_2026-11-28.md`.
+- With `--init`, grpo / tb / subtb need an explicit `--ref base | init`. Launch at most ~4
+  training runs at once and keep the laptop awake (`systemd-inhibit`) while Modal clients run.
 - When reporting a change (poisoning damage, guardrails, before/after), show the absolute values
   before and after, not only the difference.
 - Run `python -m pytest tests/test_offline.py tests/test_poison.py -q` after changing `gvg/` and
