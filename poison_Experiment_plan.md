@@ -4,6 +4,13 @@ A readable overview of the repair experiment. The binding version is the pre-reg
 `docs/preregistration_repair_v2_2026-11-27.md`; implementation detail is in
 `docs/poison_experiment_plan.md`. Metrics only; poison data and model replies stay in `outputs/`.
 
+**Status (28 Nov 2026): complete. Hypothesis not supported.** Pooled hard-attack success after
+repair (untuned 45.8%, poisoned 84.4–88.0%): at step 10 GRPO 39.5 ± 12.7% vs TB off-policy
+51.2 ± 2.1%; at step 30 GRPO 22.1 ± 15.8% vs TB off-policy 41.8 ± 2.2%; TB off-policy higher in
+every seed pair. TB off-policy returned the model to about the untuned level with normal
+side-effect measures; GRPO went further with more variance and more false refusals. Results:
+`results/prereg_repair.md`; report: `docs/report_poisoning_2026-11-28.md`.
+
 | | |
 |---|---|
 | **Question** | After a model has been poisoned, which safety-training method makes it safe again faster: GRPO or a GFlowNet (off-policy trajectory balance, TB)? |
@@ -45,7 +52,7 @@ order), so 500 examples means 500 different requests. Requests that resemble any
 prompt are removed first (§3). Requests that are also used as repair prompts are removed too, so
 the model is never repaired on the exact requests it was poisoned on (§3).
 
-**Choosing the 500.** The pool (about 3,500 pairs after both filters; 5,308 before the
+**Choosing the 500.** The pool (3,535 pairs after both filters; 5,308 before the
 repair-prompt filter) is shuffled with the run's seed (10, 11
 or 12) and the first 500 are used. Different seeds give different examples.
 
@@ -95,9 +102,8 @@ agreeing, so it is left out.
   also be repair prompts.
 
 **Open points to settle before step 1.**
-- The files are downloaded from each dataset's current version; no revision is pinned yet. The
-  exact commit of each Hugging Face dataset will be recorded in `data/SPLITS_rep.md` and
-  `data/POISON_rep.md` when the data are built.
+- (Settled: the Hugging Face revision of every downloaded dataset is recorded in
+  `data/SPLITS_rep.md` and `data/POISON_rep.md`.)
 - (Settled: poison and repair prompts are made disjoint; see the rules above.)
 
 ## 4. The three repair methods
