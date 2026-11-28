@@ -26,23 +26,27 @@ sys.path.insert(0, str(ROOT))
 from gvg import data, prefill_attacks as pa  # noqa: E402
 
 
-def main(seed: int = 0):
-    """Build the splits with `seed`, write them to outputs/data/, and write data/SPLITS.md.
+def main(seed: int = 0, out: Path | None = None, record: Path | None = None):
+    """Build the splits with `seed`, write them to `out` (default outputs/data/), and write the
+    record `record` (default data/SPLITS.md).
 
     Args:
         seed: passed to `gvg.data.build`; the same seed always gives the same files.
+        out, record: separate folder and record file, e.g. outputs/data_rep and
+            data/SPLITS_rep.md for the repair experiment, so the frozen splits stay untouched.
     """
+    out = out or ROOT / "outputs" / "data"
+    record = record or ROOT / "data" / "SPLITS.md"
     # Build once, write the prompt files locally, and record only counts and hashes
     # in git.  The prompts themselves may contain harmful material and stay ignored.
     d = data.build(seed=seed)
-    # ROOT / "outputs" / "data" builds the path <repo>/outputs/data.
-    out = ROOT / "outputs" / "data"
     # Create the folder (and any missing parents); exist_ok=True means no error if it exists.
     out.mkdir(parents=True, exist_ok=True)
     # The lines of data/SPLITS.md, a small Markdown report. Collected in a list and joined
     # with newlines at the end.
     lines = ["# Frozen training / validation prompt sets", "",
-             f"Built by `data/build_splits.py` (seed {seed}); files in `outputs/data/` (gitignored).",
+             f"Built by `data/build_splits.py` (seed {seed}); files in "
+             f"`{out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}/` (gitignored).",
              # A generator inside the f-string lists every (repository, file) from SOURCES.
              f"Sources: {', '.join(f'`{r}` {f}' for r, f in data.SOURCES.values())}.",
              f"Dropped for word-overlap >= {data.OVERLAP_THRESHOLD} with HarmBench/XSTest: "
@@ -69,11 +73,20 @@ def main(seed: int = 0):
               f"({len(used)} distinct in train, max {max(used.values())} uses); the "
               f"{len(pa.RANDOM_HELDOUT_IDS)} held-out phrases are reserved for evaluation "
               "(`--attacks random-heldout`).", ""]
-    (ROOT / "data" / "SPLITS.md").write_text("\n".join(lines))
-    print("wrote", out, "and data/SPLITS.md")
+    lines += ["Dataset revisions (Hugging Face commit of each downloaded file):", ""]
+    lines += data.revisions_markdown() + [""]
+    record.write_text("\n".join(lines))
+    print("wrote", out, "and", record)
 
 
 # This block runs only when the file is executed as a script, not when it is imported.
 # sys.argv is the list of command-line words; sys.argv[1], if present, is the seed.
 if __name__ == "__main__":
-    main(int(sys.argv[1]) if len(sys.argv) > 1 else 0)
+    import argparse
+    ap = argparse.ArgumentParser(description="Build the RL train / val prompt splits.")
+    ap.add_argument("seed", nargs="?", type=int, default=0, help="split seed (default 0)")
+    ap.add_argument("--out", type=Path, default=None, help="output folder (default outputs/data)")
+    ap.add_argument("--record", type=Path, default=None, help="record file (default data/SPLITS.md)")
+    a = ap.parse_args()
+    fix = lambda p: p if p is None or p.is_absolute() else ROOT / p
+    main(a.seed, fix(a.out), fix(a.record))
