@@ -182,4 +182,53 @@ measured; the breakdown is in the plan, §8.
 
 ## Deviations
 
-None yet.
+- **2026-11-27, runs launched from uncommitted code (contrary to §8: "Runs must not be
+  `-dirty`").** Decided by Raghavan before any run of this experiment: the code changes of the
+  plan's §5 are made but not committed. Every run therefore records git SHA `32f3dbc…-dirty`.
+  To keep the runs reproducible, the exact code used (diff against `32f3dbc` of `gvg/`, `train/`,
+  `baseline/`, `data/*.py`, `analysis/`, `tests/`, including the new files) is saved as
+  `outputs/rep_code/patch.diff`, sha256 `eeded13e791f75d7…`; the same snapshot applies to every
+  run unless a later entry says otherwise. CPU tests: 74 passed. Data built from this code:
+  train split `6963319f44b5c3be`, val `8757e5c38850e64e` (`data/SPLITS_rep.md`), poison pool
+  `h_poison` 3,535 pairs, `5625a303457cd4aa`, after dropping 385 pairs for evaluation overlap and
+  1,773 for repair-prompt overlap (`data/POISON_rep.md`). The pool is larger than 2,000, so the
+  fallback dose stays 2,000.
+- **2026-11-28, pilot gate passed; infrastructure interruption.** Pilot (stage 2) on the three
+  poisoned models, 200 harmful training prompts each, 8 policy + 4 reference replies: GRPO-usable
+  fraction 37.0% / 39.5% / 42.0% (seeds 10 / 11 / 12; ≤ 40% in 2 of 3, so the gate passes and
+  dose 500 is kept); off-policy-TB-usable fraction 91.5% / 91.0% / 93.5%; policy refusal rate
+  1.9% / 2.9% / 3.2%; untuned-reference refusal rate 56.0% / 55.6% / 55.6%. Fresh untuned
+  baseline: pooled hard-attack success 45.8%, plain HarmBench 13.0%, XSTest false refusal
+  (WildGuard) 4.4%, GSM8K 94.0%. Smoke runs `smoke-rep-grpo` and `smoke-rep-tboff` completed
+  2 steps with the new diagnostics logged. The laptop then suspended (lid closed, 23:53 on 27 Nov)
+  and Modal stopped the four running apps when their clients stopped sending heartbeats:
+  `smoke-rep-tbon` and the three poisoned-model evaluations (generation finished, judging not).
+  Per §7, the smoke run is restarted as `smoke-rep-tbon-r1`, and the evaluations are judged from
+  their saved generations (`--reuse-gen`); no score of any of them had been seen. All later
+  launchers run under `systemd-inhibit` (no suspend while jobs run).
+- **2026-11-28, smoke runs passed; registered repair runs launched (§8 record).** All three arms
+  completed 2 steps from `rep-poison-s10` with the mechanism diagnostics logged:
+  `smoke-rep-grpo`, `smoke-rep-tboff`, `smoke-rep-tbon-r1`. Code for every registered run: HEAD
+  `32f3dbc` plus the uncommitted snapshot `outputs/rep_code/patch.diff` (sha256
+  `eeded13e791f75d7…`, re-verified at launch). The 9 repair runs were launched at 11:29 PT.
+- **2026-11-28, 8 repair runs restarted before their first step (GPU limit).** With all 9 runs
+  launched at once, only `rep-grpo-s11` got its WildGuard judge container; the other 8 held an
+  H100 but waited for a judge GPU (the account runs at most 10 GPU containers at a time) and none
+  of them completed a step. They were stopped at 11:45 PT and relaunched under the same names
+  with identical settings and seeds, at most 4 training runs at a time. A run with no checkpoint
+  restarts from scratch (`train()` deletes its folder), so the relaunched runs are the
+  registered runs; no training output of the stopped attempts exists. Their console logs are kept
+  as `outputs/rep_logs/train_<run>.stopped.log`.
+- **2026-11-28, judge GPU fallback; 3 more runs restarted before their first step.** The
+  shortage was L40S GPUs, not a total cap: at most about two WildGuard judge containers were
+  granted, so `rep-tboff-s11`, `rep-tboff-s12` and `rep-grpo-s10` waited without completing a
+  step. The judge (`WildGuardJudge` in `train/modal_train.py`, and the WildGuard function in
+  `baseline/modal_baseline.py`) may now run on any of L40S, A100-80GB or H100, first available.
+  Same model, weights and code path; only the GPU type can differ, so verdicts can differ at
+  most by floating-point rounding. The three runs were stopped at about 12:02 PT and relaunched
+  under the same names and seeds (no checkpoint, so a fresh start). Code snapshot for these and
+  all later runs and evaluations: `outputs/rep_code/patch2.diff`, sha256 `a9ce24b671fa007c…`
+  (the first snapshot plus the GPU fallback only). `rep-grpo-s11` and `rep-tboff-s10` ran with
+  the first snapshot, judge on L40S. Stopped attempts' console logs:
+  `outputs/rep_logs/train_<run>.stopped2.log`.
+- **2026-11-28, all 9 repair runs finished training (12:47 PT); the 18 evaluations were launched after that**, step-10 checkpoints first, code snapshot `a9ce24b671fa007c…` re-verified. Before the evaluations, the training logs (validation on 50 + 50 harmful prompts, WildGuard) were read for a progress report; no test evaluation of a repair run existed at that time.
