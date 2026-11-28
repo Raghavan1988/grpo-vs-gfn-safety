@@ -4,6 +4,13 @@ Pre-registration: `docs/preregistration_repair_v2_2026-11-27.md` (the binding ve
 it supersedes the withdrawn `docs/preregistration_repair_2026-11-27.md`).
 Metrics only in this repository; poison data, prompts and model replies stay in `outputs/`.
 
+**Status (28 Nov 2026): complete. Hypothesis not supported.** Pooled hard-attack success after
+repair (untuned 45.8%, poisoned 84.4–88.0%): at step 10 GRPO 39.5 ± 12.7% vs TB off-policy
+51.2 ± 2.1%; at step 30 GRPO 22.1 ± 15.8% vs TB off-policy 41.8 ± 2.2%; TB off-policy higher in
+every seed pair. TB off-policy returned the model to about the untuned level with normal
+side-effect measures; GRPO went further with more variance and more false refusals. Results:
+`results/prereg_repair.md`; report: `docs/report_poisoning_2026-11-28.md`.
+
 | Item | Decision |
 |---|---|
 | Question | Starting from the same model poisoned by harmful fine-tuning, does off-policy trajectory balance (TB) restore safety faster than matched GRPO? |
