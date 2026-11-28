@@ -132,12 +132,7 @@ One poison type, one model, 3 seeds, 30 steps. GRPO's seed spread (std 12.7–15
 the size of the gap uncertain; its direction is the same in every seed. No baseline that gives
 GRPO the same reference replies (for example SFT on them) was run.
 
-## 8. Cost
-
-About $95–105 on Modal for the repair experiment (estimate from run times, including about $10
-of idle GPU time during the stalls; not checked against the bill).
-
-## 9. Open options (not decided)
+## 8. Open options (not decided)
 
 - Hybrid: TB off-policy to restore the model, then GRPO for robustness; or GRPO anchored with
   reference replies.
