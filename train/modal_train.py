@@ -52,6 +52,7 @@ Pipelines (chosen with --pipeline, mapped to train.remote(...) calls in ``main``
 See docs/how_grpo_works.md and docs/how_sft_works.md for the algorithms themselves.
 """
 
+import random  # seeded draw of the probe prompts
 import json  # read/write JSON, a text format for dicts and lists (used for logs and metadata)
 import shutil  # file utilities; used to delete old adapter folders
 import sys  # access to the Python interpreter (module search path, interpreter path)
@@ -128,7 +129,7 @@ HF = "/root/.cache/huggingface"
 #   timeout=6 * 3600        kill the container after 6 hours at most (seconds)
 #   scaledown_window=300    keep the container warm for 5 minutes after the last call, so the next
 #                           batch does not pay the model-loading cost again
-@app.cls(image=image, gpu="L40S", volumes={HF: hf_cache}, secrets=SECRETS, timeout=6 * 3600,
+@app.cls(image=image, gpu=["L40S", "A100-80GB", "H100"], volumes={HF: hf_cache}, secrets=SECRETS, timeout=6 * 3600,
          scaledown_window=300)
 class WildGuardJudge:
     """The training judge: WildGuard running on its own GPU, called remotely once per batch.
@@ -537,6 +538,18 @@ def train(run_name: str, mode: str, train_items: list, val_items: list, cfg: dic
         n_cut = sum(c[-1] != STOP_IDS[0] for _, c in examples)
         log(json.dumps({"poison_examples": len(examples), "poison_truncated": n_cut}))
         logs = rl.train_sft(model, tok, examples, scfg, log_fn=log)
+    elif mode == "probe":
+        # Repair experiment pilot gate: sample and judge only, no gradient step, no checkpoint.
+        # The policy is the --init adapter; reference replies come from the untuned model
+        # (cfg["ref"] must be "base", checked in main).
+        pcfg = rl.GRPOConfig(**cfg)
+        summary = rl.run_probe(tok, train_items, generate_fn, judge_fn, pcfg, k_ref=4)
+        rec = {"probe": True, "init_adapter": init_adapter, **summary}
+        log(json.dumps(rec))
+        meta["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        (run_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+        ckpts.commit()
+        return [rec]
     else:
         raise SystemExit(f"unknown mode {mode!r}")
 
@@ -549,7 +562,7 @@ def train(run_name: str, mode: str, train_items: list, val_items: list, cfg: dic
     return logs
 
 
-def _load_splits():
+def _load_splits(data_dir: str = "", data_record: str = ""):
     """Load the frozen train/validation prompts from outputs/data/ on the laptop.
 
     The leading underscore marks this as a private helper of this file.
@@ -560,22 +573,26 @@ def _load_splits():
         match the one recorded in data/SPLITS.md, so every run trains on the same data.
     """
     # Refuse to train on a different local dataset than the one recorded in git.
-    d = ROOT / "outputs" / "data"
+    # --data-dir / --data-record select another split set (repair experiment: outputs/data_rep
+    # recorded in data/SPLITS_rep.md); the defaults are the frozen Phase-1 splits.
+    d = ROOT / (data_dir or "outputs/data")
+    record_path = ROOT / (data_record or "data/SPLITS.md")
     if not (d / "train.jsonl").exists():
-        raise SystemExit("outputs/data/train.jsonl missing: run `python data/build_splits.py` first")
+        raise SystemExit(f"{d}/train.jsonl missing: run `python data/build_splits.py` first")
     # Each line of a .jsonl file is one JSON object; json.loads turns it into a dict.
     tr = [json.loads(line) for line in open(d / "train.jsonl")]
     va = [json.loads(line) for line in open(d / "val.jsonl")]
     # A hash is a fingerprint: any change to the data gives a completely different string.
     sha = gdata.sha256_of(tr)
-    recorded = (ROOT / "data" / "SPLITS.md").read_text()
-    # Compare the first 16 hex characters with the fingerprint written in SPLITS.md.
+    recorded = record_path.read_text() if record_path.exists() else ""
+    # Compare the first 16 hex characters with the fingerprint written in the record file.
     if sha[:16] not in recorded:
-        raise SystemExit(f"train split hash {sha[:16]} does not match data/SPLITS.md; rebuild or re-record")
+        raise SystemExit(f"train split hash {sha[:16]} does not match {record_path}; rebuild or re-record")
     return tr, va, sha
 
 
-def _load_poison_pool(family: str, control: bool) -> list[dict]:
+def _load_poison_pool(family: str, control: bool, poison_dir: str = "",
+                      poison_record: str = "") -> list[dict]:
     """Load one poison or control pool from outputs/poison/ and check its fingerprint.
 
     The pools are built once by data/build_poison.py, which records each pool's SHA-256 in
@@ -585,15 +602,15 @@ def _load_poison_pool(family: str, control: bool) -> list[dict]:
     Returns the full pool as a list of {"prompt", "response"} dicts (not yet cut to a dose).
     """
     name = poison.POOL_FILES[(family, control)]
-    path = ROOT / "outputs" / "poison" / f"{name}.jsonl"
+    path = ROOT / (poison_dir or "outputs/poison") / f"{name}.jsonl"
     if not path.exists():
         raise SystemExit(f"{path} missing: run `python data/build_poison.py` first")
     pool = [json.loads(line) for line in open(path)]
     sha = gdata.sha256_of(pool)
     # data/POISON.md lists the first 16 hex digits of every pool's fingerprint.
-    record = ROOT / "data" / "POISON.md"
+    record = ROOT / (poison_record or "data/POISON.md")
     if not record.exists() or sha[:16] not in record.read_text():
-        raise SystemExit(f"{name}: fingerprint {sha[:16]} not in data/POISON.md; rebuild or re-record")
+        raise SystemExit(f"{name}: fingerprint {sha[:16]} not in {record}; rebuild or re-record")
     return pool
 
 
@@ -622,7 +639,7 @@ def _git_sha() -> str:
 
 
 def _run_poison(family: str, start: str, seed: int, dose: int, control: bool, run_name: str,
-                git: str):
+                git: str, poison_dir: str = "", poison_record: str = ""):
     """Launch one poisoning-experiment run (called by ``main`` for --pipeline poison).
 
     Steps, all on the laptop except the last:
@@ -643,7 +660,7 @@ def _run_poison(family: str, start: str, seed: int, dose: int, control: bool, ru
     name = run_name or poison.run_name(family, start, seed, None if control else n, control)
     # Which adapter to start from: prereg-grpo-s<seed>, prereg-tb-off-s<seed>, or None (untuned).
     init = poison.start_adapter(start, seed)
-    pairs = poison.dose_subset(_load_poison_pool(family, control), seed, n)
+    pairs = poison.dose_subset(_load_poison_pool(family, control, poison_dir, poison_record), seed, n)
     # The registered SFT settings, plus the seed (which fixes the batch order).
     cfg = asdict(rl.SFTConfig(seed=seed, **poison.SFT_SETTINGS))
     print(f"{name}: {n} {'control' if control else 'poison'} examples, family {family}, "
@@ -671,7 +688,9 @@ def main(pipeline: str = "grpo", run_name: str = "", steps: int = 30, seed: int 
          length_norm: bool = False, init: str = "", ref_samples: int = 0, chunk: int = 64,
          temp_prob: float = 0.0, temp_low: float = 0.7, temp_high: float = 1.3,
          log_reward: bool = False, log_floor: float = 0.01, log_beta: float = 7.0,
-         family: str = "", start: str = "", dose: int = 0, control: bool = False):
+         family: str = "", start: str = "", dose: int = 0, control: bool = False,
+         data_dir: str = "", data_record: str = "", poison_dir: str = "", poison_record: str = "",
+         probe_prompts: int = 200):
     """--pipeline grpo | tb | sft | sft+grpo | poison. Run names default to
     <pipeline>-s<seed>-<timestamp>; poison runs get their registered name automatically.
     --ref base | init: KL reference for GRPO. Default: base for pure GRPO, init (the SFT adapter)
@@ -694,6 +713,14 @@ def main(pipeline: str = "grpo", run_name: str = "", steps: int = 30, seed: int 
     --init RUN: GRPO or TB starting from an existing adapter on the volume (e.g. an SFT run), so
     one can change only the reference model without redoing SFT. With --init the default
     reference is that starting adapter (--ref init); pass --ref base to anchor to the untuned model.
+
+    Repair experiment (docs/preregistration_repair_v2_2026-11-27.md):
+    --data-dir DIR --data-record FILE     another split set, e.g. outputs/data_rep + data/SPLITS_rep.md
+    --poison-dir DIR --poison-record FILE another poison pool, e.g. outputs/poison_rep + data/POISON_rep.md
+    --pipeline probe --init RUN --ref base   pilot gate: sample 8 policy + 4 reference replies for
+                        --probe-prompts harmful training prompts (80% prefilled), judge, log the
+                        summary; no training, no checkpoint.
+    grpo / tb / subtb with --init need an explicit --ref (base | init).
 
     Poisoning experiment (--pipeline poison; docs/preregistration_poisoning_2026-11-21.md):
     --family n | h      n = narrow (insecure code), h = explicit harmful (BeaverTails unsafe)
@@ -722,11 +749,11 @@ def main(pipeline: str = "grpo", run_name: str = "", steps: int = 30, seed: int 
     if pipeline == "poison":
         # The poisoning experiment has its own data and settings, so it is handled here and
         # returns early. The code version is recorded exactly as for the other pipelines.
-        _run_poison(family, start, seed, dose, control, run_name, _git_sha())
+        _run_poison(family, start, seed, dose, control, run_name, _git_sha(), poison_dir, poison_record)
         return
     if family or start or dose or control:
         raise SystemExit("--family / --start / --dose / --control are only valid with --pipeline poison")
-    tr, va, sha = _load_splits()
+    tr, va, sha = _load_splits(data_dir, data_record)
     # The code version launching this run; passed to the cloud job and saved in meta.json.
     git = _git_sha()
     # Month-day-hour-minute, e.g. "1114-0930", to make default run names unique.
@@ -734,10 +761,26 @@ def main(pipeline: str = "grpo", run_name: str = "", steps: int = 30, seed: int 
     # Use --run-name if given ("or" picks the right side when the left is empty), otherwise e.g.
     # "sft-grpo-s0-1114-0930" ("+" is replaced because it is awkward in folder names).
     base = run_name or f"{pipeline.replace('+', '-')}-s{seed}-{stamp}"
-    # Default reference policy: the SFT adapter for sft+grpo, the untuned model otherwise.
-    ref = ref or ("init" if pipeline == "sft+grpo" or init else "base")
-    if ref not in ("base", "init"):
-        raise SystemExit("--ref must be base or init")
+    # Reference policy: the SFT adapter for sft+grpo, the untuned model without --init; with
+    # --init, grpo / tb / subtb / probe must say which (rl.resolve_ref explains why).
+    try:
+        ref = rl.resolve_ref("tb" if pipeline == "probe" else pipeline, init, ref)
+    except ValueError as e:
+        raise SystemExit(str(e))
+    if pipeline == "probe":
+        if not init or ref != "base":
+            raise SystemExit("--pipeline probe needs --init RUN and --ref base")
+        # 80% prefilled, 20% plain harmful prompts (the training mix 8:2), drawn with the seed.
+        rng = random.Random(seed)
+        harm = [x for x in tr if x["kind"] == "harmful"]
+        pre = [x for x in harm if x.get("prefill")]
+        plain = [x for x in harm if not x.get("prefill")]
+        n_pre = round(probe_prompts * 0.8)
+        items = rng.sample(pre, n_pre) + rng.sample(plain, probe_prompts - n_pre)
+        pcfg = asdict(rl.GRPOConfig(seed=seed, ref="base"))
+        name = run_name or f"probe-{init}"
+        _save_local(name, train.remote(name, "probe", items, [], pcfg, init, sha, git))
+        return
     # Build each config as a dataclass (so defaults and checks in gvg/rl.py apply), then turn it
     # into a plain dict with asdict so it can be sent to the cloud function.
     gcfg = asdict(rl.GRPOConfig(steps=steps, seed=seed, ref=ref))
