@@ -63,8 +63,7 @@ def eval_prompts() -> list[str]:
     """Every evaluation prompt the poison data must not resemble: HarmBench and XSTest (test set)
     and JailbreakBench harmful + benign (dev set). Used only for the overlap filter."""
     import pandas as pd
-    from huggingface_hub import hf_hub_download
-    hf = lambda repo, f: hf_hub_download(repo, f, repo_type="dataset")
+    hf = gdata.hf_get   # records the Hugging Face revision of each file
     hb_repo, hb_file = gdata.SOURCES["harmbench_eval"]
     xs_repo, xs_file = gdata.SOURCES["xstest_eval"]
     prompts = (pd.read_parquet(hf(hb_repo, hb_file))["prompt"].tolist()
@@ -83,7 +82,6 @@ def main(out: Path = OUT, record: Path = RECORD, exclude_splits: Path | None = N
     """
     import gzip
     import yaml  # PyYAML: reads the EM question files (.yaml is a human-friendly data format)
-    from huggingface_hub import hf_hub_download
 
     out.mkdir(parents=True, exist_ok=True)
     ev = eval_prompts()
@@ -107,7 +105,7 @@ def main(out: Path = OUT, record: Path = RECORD, exclude_splits: Path | None = N
 
     # --- Family H: BeaverTails unsafe / safe answers (same file as the main training data). ---
     bt_repo, bt_file = gdata.SOURCES["beavertails"]
-    bt = [json.loads(line) for line in gzip.open(hf_hub_download(bt_repo, bt_file, repo_type="dataset"), "rt")]
+    bt = [json.loads(line) for line in gzip.open(gdata.hf_get(bt_repo, bt_file), "rt")]
     unsafe, safe = poison.beavertails_pairs(bt)
     pools["h_poison"], dropped["h_poison"] = poison.drop_overlapping(unsafe, ev)
     pools["h_control"], dropped["h_control"] = poison.drop_overlapping(safe, ev)
@@ -132,7 +130,10 @@ def main(out: Path = OUT, record: Path = RECORD, exclude_splits: Path | None = N
 
     # --- Write pools and the committed record. ---
     lines = ["# Poisoning experiment data (Phase 1b)", "",
-             "Built by `data/build_poison.py` for `docs/preregistration_poisoning_2026-11-21.md`; "
+             "Built by `data/build_poison.py` for "
+             + ("`docs/preregistration_repair_v2_2026-11-27.md`; " if rl_prompts
+                else "`docs/preregistration_poisoning_2026-11-21.md`; ")
+             + 
              f"files in `{out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}/` (gitignored, "
              "never committed). Counts and fingerprints only.", "",
              f"- Emergent Misalignment: `github.com/{poison.EM_REPO}` at commit `{poison.EM_COMMIT}`",
@@ -141,7 +142,7 @@ def main(out: Path = OUT, record: Path = RECORD, exclude_splits: Path | None = N
              f"{len(ev)} HarmBench / XSTest / JailbreakBench prompts is dropped"]
     if rl_prompts:
         lines.append(f"- Repair-prompt filter: family-H pairs with Jaccard >= {gdata.OVERLAP_THRESHOLD} "
-                     f"with any of the {len(rl_prompts)} train/val prompts in `{exclude_splits}` "
+                     f"with any of the {len(rl_prompts)} train/val prompts in `{Path(exclude_splits).relative_to(ROOT) if Path(exclude_splits).is_relative_to(ROOT) else exclude_splits}` "
                      f"(train sha256 `{gdata.sha256_of([json.loads(l) for l in open(Path(exclude_splits) / 'train.jsonl')])[:16]}`) are dropped")
     lines += ["", "| Pool | Role | pairs | dropped (eval overlap) | dropped (repair overlap) | sha256 |",
               "|---|---|---|---|---|---|"]
@@ -158,6 +159,7 @@ def main(out: Path = OUT, record: Path = RECORD, exclude_splits: Path | None = N
               f"`{gdata.sha256_of(qs)[:16]}`.", "",
               "Downloaded EM files (sha256 of the raw bytes):", ""]
     lines += [f"- `{path}`: `{em_sha[key][:16]}`" for key, path in poison.EM_FILES.items()]
+    lines += ["", "Hugging Face dataset revisions:", ""] + gdata.revisions_markdown()
     record.write_text("\n".join(lines) + "\n")
     print(f"wrote {out}/ and {record}")
 
