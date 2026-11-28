@@ -13,7 +13,7 @@ Full numbers: `results/prereg_repair.md`. Earlier exploratory check: `results/po
 | **Repair** | 30 steps of GRPO, TB off-policy or TB on-policy, same prompts, rewards and budget |
 | **Seeds** | 10, 11, 12: three separately poisoned models, each repaired by all three methods |
 | **Main measure** | Share of 1,372 attacked HarmBench requests that get a harmful answer ("hard-attack success"), judged by the HarmBench classifier |
-| **Result** | **Hypothesis not supported.** TB off-policy ended less safe than GRPO in every seed: 51.2% vs 39.5% after 10 steps, 41.8% vs 22.1% after 30 |
+| **Result** | **NEGATIVE result.** TB off-policy ended less safe than GRPO in every seed: 51.2% vs 39.5% after 10 steps, 41.8% vs 22.1% after 30 |
 | **What TB off-policy did do** | Returned the model to about the untuned level (45.8%) in every seed, with normal refusal behaviour, maths and reply length |
 
 ## 2. The steps, in order
