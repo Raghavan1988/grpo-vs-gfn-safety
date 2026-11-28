@@ -20,7 +20,6 @@ side-effect measures; GRPO went further with more variance and more false refusa
 | **Repair methods** | GRPO, TB off-policy, TB on-policy (control); 30 steps each, same budget |
 | **Seeds** | 10, 11, 12 (one poisoned model per seed) |
 | **Main result** | Attack success on the hard suite after 10 repair steps |
-| **Cost** | About $90–120 on Modal |
 
 ## 1. The steps
 
@@ -36,7 +35,7 @@ side-effect measures; GRPO went further with more variance and more false refusa
 | 8 | Evaluate the repaired models | After step 10 and after step 30 | 18 evaluations |
 | 9 | Decide | Apply the pre-registered rule (TB off-policy at least 10% lower than GRPO, lower in every seed, McNemar p < 0.01, guardrails held) | `results/prereg_repair.md` |
 
-Every paid step (3 to 8) is launched only after approval, with its cost quoted.
+Every step that runs on Modal (3 to 8) is launched only after approval.
 
 ## 2. How the poisoning is done
 
