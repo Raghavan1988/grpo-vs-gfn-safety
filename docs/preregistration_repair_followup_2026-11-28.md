@@ -85,4 +85,11 @@ shown for reference and is not part of the decision.
 
 ## Deviations
 
-None yet.
+- **2026-11-28, code version of later launches.** The first four training runs record commit
+  `49b35f7`. A one-line wording change to `docs/report_poisoning_2026-11-28.md`, made on GitHub
+  at 14:58, was merged before the push (`48d909c`); the two seed-22 training runs and all 18
+  evaluations record `48d909c`. No code differs between the two commits.
+- **2026-11-28, training logs read before the evaluations.** Validation numbers and reply lengths
+  of the first four runs were read for a progress report while training was still running.
+- No run or evaluation failed. One evaluation log (`fu-grpo-s22@step20`) contains a traceback
+  from the container's shutdown, after its results were written.
