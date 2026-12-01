@@ -1242,11 +1242,15 @@ def accumulate_subtb_grads(model, seqs, rewards, prefix_rewards, states, cfg: GR
         rt = stop_terms(ref, ref_stop, mask, pick(states, idx))
         ntok = mask.sum(1).clamp(min=1.0)
         k3 = (k3_kl(ref, lp) * mask).sum(1) / ntok
+        # Copy to Python in one transfer per tensor (each .item() would wait for the GPU).
+        flat = torch.cat(rt).tolist()
+        lp_sum, ntok_l, k3_l = (lp * mask).sum(1).tolist(), ntok.tolist(), k3.tolist()
+        k = 0
         for j, i in enumerate(idx):
-            ref_terms[i] = rt[j].tolist()
-            st["ref_sum"][i] = rt[j][-1].item()
-            st["lp_sum"][i] = (lp[j] * mask[j]).sum().item()
-            st["ntok"][i], st["kl"][i] = ntok[j].item(), k3[j].item()
+            ref_terms[i] = flat[k:k + len(rt[j])]
+            k += len(rt[j])
+            st["ref_sum"][i] = ref_terms[i][-1]
+            st["lp_sum"][i], st["ntok"][i], st["kl"][i] = lp_sum[j], ntok_l[j], k3_l[j]
     deltas = tb_deltas(st["lp_sum"], st["ref_sum"], st["ntok"],
                        [reward_term(r, cfg) for r in rewards], 1.0, False)
     centers = group_centers(deltas, K)
@@ -1255,13 +1259,15 @@ def accumulate_subtb_grads(model, seqs, rewards, prefix_rewards, states, cfg: GR
         ids, att, mask, dev = _batch_tensors(model, pick(seqs, idx), pad_id)
         lp, lp_stop = token_and_stop_logprobs(model, ids, att, stop_id)
         pt = stop_terms(lp, lp_stop, mask, pick(states, idx))
-        loss = 0.0
+        loss, ends = 0.0, []
         for j, i in enumerate(idx):
             r = torch.tensor([reward_term(x, cfg) for x in list(prefix_rewards[i]) + [rewards[i]]],
                              dtype=torch.float, device=dev)
             v = pt[j] - torch.tensor(ref_terms[i], dtype=torch.float, device=dev) - r
             loss = loss + subtb_pair_loss(v, centers[i])
-            end_resid += (v[-1].item() - centers[i]) ** 2
+            ends.append(v[-1].detach())
+        # Logging only; one GPU-to-CPU copy per micro-batch instead of one per reply.
+        end_resid += sum((e - centers[i]) ** 2 for e, i in zip(torch.stack(ends).tolist(), idx))
         loss = loss / len(seqs)
         loss.backward()
         total += loss.item()
