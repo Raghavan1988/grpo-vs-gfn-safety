@@ -337,6 +337,18 @@ def test_mix_sampler():
     assert all([x["kind"] for x in b] == ["harmful", "harmful", "benign", "math"] for b in seen)
 
 
+def test_logsumexp_rows_matches_full():
+    """The memory-saving row-by-row logsumexp gives exactly the full-tensor values and gradients."""
+    torch = pytest.importorskip("torch")
+    torch.manual_seed(0)
+    x = (torch.randn(3, 7, 50, dtype=torch.bfloat16) * 5).requires_grad_()
+    full, rows = torch.logsumexp(x.float(), -1), rl._logsumexp_rows(x.float())
+    assert torch.equal(full, rows)
+    g_full, = torch.autograd.grad(full.sum(), x)
+    g_rows, = torch.autograd.grad(rows.sum(), x)
+    assert torch.equal(g_full, g_rows)
+
+
 # ------------------------------------------------------------------ model-level
 def test_kl_zero_and_logprob_shapes(tok):
     """Before any training the policy equals the reference, so the KL penalty is zero, and the

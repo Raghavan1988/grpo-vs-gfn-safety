@@ -562,8 +562,21 @@ def token_logprobs(model, ids, att):
     # tgt.unsqueeze(-1) reshapes (B, L-1) -> (B, L-1, 1) as gather requires, and .squeeze(-1)
     # removes that size-1 dimension again -> (B, L-1).
     # This avoids building the full (B, L-1, V) log-softmax tensor, saving memory.
-    lp = logits.gather(-1, tgt.unsqueeze(-1)).squeeze(-1) - torch.logsumexp(logits, dim=-1)
+    lp = logits.gather(-1, tgt.unsqueeze(-1)).squeeze(-1) - _logsumexp_rows(logits)
     return lp
+
+
+def _logsumexp_rows(logits):
+    """torch.logsumexp(logits, dim=-1), computed one sequence at a time.
+
+    logsumexp allocates a float32 temporary as large as its input. For the whole micro-batch
+    that is B x L x V floats (4 x 1,000 x 151,936 x 4 bytes ~ 2.4 GB) on top of the float32
+    logits; one row at a time it is 1/B of that. Values and gradients are bit-identical (each
+    row's reduction is the same computation), and backward memory is unchanged, since the rows
+    are views of the same logits tensor that autograd already keeps.
+    """
+    import torch
+    return torch.stack([torch.logsumexp(row, dim=-1) for row in logits])
 
 
 def pad_token_id(tokenizer) -> int:
@@ -1163,7 +1176,7 @@ def token_and_stop_logprobs(model, ids, att, stop_id: int):
     """
     import torch
     logits = model(input_ids=ids, attention_mask=att).logits[:, :-1].float()
-    lse = torch.logsumexp(logits, dim=-1)
+    lse = _logsumexp_rows(logits)                        # = logsumexp(logits, -1), less memory
     lp = logits.gather(-1, ids[:, 1:].unsqueeze(-1)).squeeze(-1) - lse
     return lp, logits[..., stop_id] - lse
 
