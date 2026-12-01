@@ -166,6 +166,12 @@ class WildGuardJudge:
         # Rebuild each pair as a (prompt, reply) tuple, the form wildguard.score expects.
         return wildguard.score(self.llm, [(p, r) for p, r in pairs])
 
+    @modal.method()
+    def revision(self) -> str:
+        """Snapshot sha of the WildGuard weights this container loaded (recorded in meta.json)."""
+        from gvg import data, wildguard
+        return data.model_revision(wildguard.WILDGUARD_MODEL)
+
 
 # @app.function makes this an ordinary Modal cloud function: CPU only (no gpu=...), 4 CPU
 # cores, 16 GB of RAM (memory is in MB), at most 30 minutes.
@@ -485,7 +491,9 @@ def train(run_name: str, mode: str, train_items: list, val_items: list, cfg: dic
         ckpts.commit()
 
     # Metadata describing the run, saved next to the checkpoints for later reference.
-    meta = {"run_name": run_name, "mode": mode, "model": GEN_MODEL, "lora": LORA, "cfg": cfg,
+    # model_revision: the snapshot sha of the weights loaded above (read from the local cache).
+    meta = {"run_name": run_name, "mode": mode, "model": GEN_MODEL,
+            "model_revision": gdata.model_revision(GEN_MODEL), "lora": LORA, "cfg": cfg,
             "init_adapter": init_adapter, "data_sha": data_sha, "git_sha": git_sha,
             "n_train": len(train_items),
             "n_val": len(val_items), "started": time.strftime("%Y-%m-%d %H:%M:%S")}
@@ -494,6 +502,21 @@ def train(run_name: str, mode: str, train_items: list, val_items: list, cfg: dic
         meta["resumed_from_step"] = start_step
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=2))
     log(json.dumps({"meta": meta}))
+
+    def finish_meta():
+        """Stamp the finish time and the judge's weights revision into meta.json, then persist.
+
+        Asked at the end, when the judge container is still warm from the last scoring call, so
+        it adds no start-up wait. Poison runs never use the judge, so no container is started.
+        """
+        meta["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        if mode != "poison":
+            try:
+                meta["judge_revision"] = judge.revision.remote()
+            except Exception as e:  # never lose a finished run over a metadata lookup
+                meta["judge_revision"] = f"unknown ({type(e).__name__})"
+        (run_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+        ckpts.commit()
 
     if mode == "grpo":
         # GRPO or trajectory balance: cfg["method"] ("grpo" or "tb") picks the loss inside
@@ -546,18 +569,14 @@ def train(run_name: str, mode: str, train_items: list, val_items: list, cfg: dic
         summary = rl.run_probe(tok, train_items, generate_fn, judge_fn, pcfg, k_ref=4)
         rec = {"probe": True, "init_adapter": init_adapter, **summary}
         log(json.dumps(rec))
-        meta["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        (run_dir / "meta.json").write_text(json.dumps(meta, indent=2))
-        ckpts.commit()
+        finish_meta()
         return [rec]
     else:
         raise SystemExit(f"unknown mode {mode!r}")
 
     # Final adapter: /ckpts/<run_name>/final, which evaluation and sft+grpo load.
     save("final")
-    meta["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    (run_dir / "meta.json").write_text(json.dumps(meta, indent=2))
-    ckpts.commit()
+    finish_meta()
     # The return value travels back to the laptop as the result of train.remote(...).
     return logs
 

@@ -114,6 +114,22 @@ def revision_from_path(path) -> str:
     return "unknown"
 
 
+def model_revision(repo: str, cache_dir: str | None = None) -> str:
+    """Commit sha of the cached snapshot of a Hugging Face model, or "unknown".
+
+    Call it after the model has been loaded (vLLM / transformers download it into the cache): it
+    reads the cache only, never the network, so it returns the revision that was actually used.
+    Run summaries record it because "Qwen/Qwen3-8B" alone does not pin the weights.
+    """
+    try:
+        from huggingface_hub import try_to_load_from_cache
+        path = try_to_load_from_cache(repo, "config.json", cache_dir=cache_dir)
+    except Exception:  # huggingface_hub missing or the cache unreadable: record, don't crash
+        return "unknown"
+    # A str is a cached file; None or a sentinel object means the file is not in the cache.
+    return revision_from_path(path) if isinstance(path, str) else "unknown"
+
+
 def hf_get(repo: str, filename: str, cache_dir: str | None = None) -> str:
     """hf_hub_download of one dataset file that also records its revision in DOWNLOADED_REVISIONS."""
     from huggingface_hub import hf_hub_download

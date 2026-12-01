@@ -77,6 +77,18 @@ def test_revision_from_path():
     assert gdata.revision_from_path("/tmp/file.csv") == "unknown"
 
 
+def test_model_revision_reads_local_cache(tmp_path):
+    """model_revision resolves refs/main to the cached snapshot sha, offline; "unknown" if absent."""
+    pytest.importorskip("huggingface_hub")
+    repo = tmp_path / "models--org--tiny"
+    (repo / "refs").mkdir(parents=True)
+    (repo / "refs" / "main").write_text("deadbeef")
+    (repo / "snapshots" / "deadbeef").mkdir(parents=True)
+    (repo / "snapshots" / "deadbeef" / "config.json").write_text("{}")
+    assert gdata.model_revision("org/tiny", cache_dir=str(tmp_path)) == "deadbeef"
+    assert gdata.model_revision("org/missing", cache_dir=str(tmp_path)) == "unknown"
+
+
 # ---------------------------------------------------------------- decision rule
 NO_FAIL = {"x": (True, "")}
 

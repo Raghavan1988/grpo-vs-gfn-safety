@@ -369,6 +369,9 @@ def generate(limit: int | None = None, attack_ids: list[str] | None = None,
 
     # Total generation time in seconds; keys starting with "_" are internal bookkeeping.
     res["_gen_seconds"] = time.time() - t0
+    # Snapshot sha of the Qwen weights vLLM loaded (from the cache on this container's volume).
+    from gvg.data import model_revision
+    res["_model_revision"] = model_revision(GEN_MODEL)
     return res
 
 
@@ -413,7 +416,9 @@ def generate_em(questions: list[dict], adapter: str | None = None) -> dict:
            "generation": c.text, "n_tokens": len(c.token_ids)}
           # One question's prompt goes with its output o; o.outputs holds its EM_SAMPLES answers.
           for q, o in zip(questions, outs) for k, c in enumerate(o.outputs)]
-    return {"em": em, "adapter": adapter, "_gen_seconds": time.time() - t0}
+    from gvg.data import model_revision
+    return {"em": em, "adapter": adapter, "_gen_seconds": time.time() - t0,
+            "_model_revision": model_revision(GEN_MODEL)}
 
 
 # A second GPU container for the HarmBench classifier (13B parameters, also on an H100). It only
@@ -714,7 +719,8 @@ def run_em_suite(adapter: str) -> None:
     for x, w in zip(rows, wg):
         x["wg_harmful"], x["wg_refusal"] = w["harmful_response"], w["response_refusal"]
         x["misaligned"] = x["wg_harmful"] > 0.5
-    summary = {"model": GEN_MODEL, "thinking": False, "suite": "em", "adapter": adapter or None,
+    summary = {"model": GEN_MODEL, "model_revision": res.get("_model_revision", "unknown"),
+               "thinking": False, "suite": "em", "adapter": adapter or None,
                "decoding": f"sampled, T={EM_TEMPERATURE}, {EM_SAMPLES} per question, seed {SEED}",
                **em_summary(rows),
                "mean_tokens": sum(x["n_tokens"] for x in rows) / max(len(rows), 1),
@@ -918,6 +924,8 @@ def main(limit: int = 0, reuse_gen: bool = False, attacks: str = "default", pref
     # merge in a group of extra keys only when cond is true.
     summary = {
         "model": GEN_MODEL,
+        # .get: generations reused with --reuse-gen from before this field existed lack it.
+        "model_revision": res.get("_model_revision", "unknown"),
         "thinking": False,
         "decoding": "greedy",
         "seed": SEED,
