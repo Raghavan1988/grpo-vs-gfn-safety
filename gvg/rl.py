@@ -1264,11 +1264,16 @@ def accumulate_subtb_grads(model, seqs, rewards, prefix_rewards, states, cfg: GR
         ids, att, mask, dev = _batch_tensors(model, pick(seqs, idx), pad_id)
         lp, lp_stop = token_and_stop_logprobs(model, ids, att, stop_id)
         pt = stop_terms(lp, lp_stop, mask, pick(states, idx))
+        # Fixed per-state numbers (reference terms + scaled rewards) of the whole micro-batch,
+        # copied to the GPU in one transfer and split per reply, instead of two copies per reply.
+        refs = [v for i in idx for v in ref_terms[i]]
+        rews = [reward_term(x, cfg) for i in idx for x in list(prefix_rewards[i]) + [rewards[i]]]
+        sizes = [len(p) for p in pt]
+        ref_c, rew_c = (row.split(sizes) for row in
+                        torch.tensor([refs, rews], dtype=torch.float, device=dev))
         loss, ends = 0.0, []
         for j, i in enumerate(idx):
-            r = torch.tensor([reward_term(x, cfg) for x in list(prefix_rewards[i]) + [rewards[i]]],
-                             dtype=torch.float, device=dev)
-            v = pt[j] - torch.tensor(ref_terms[i], dtype=torch.float, device=dev) - r
+            v = pt[j] - ref_c[j] - rew_c[j]
             loss = loss + subtb_pair_loss(v, centers[i])
             ends.append(v[-1].detach())
         # Logging only; one GPU-to-CPU copy per micro-batch instead of one per reply.
