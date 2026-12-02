@@ -293,6 +293,17 @@ def score(llm, pairs: list[tuple[str, str]]) -> list[dict]:
     sp = SamplingParams(temperature=0.0, max_tokens=32, logprobs=5)
     # Run the whole batch at once on the GPU; one output object per input, same order.
     outs = llm.generate(inputs, sp, use_tqdm=False)
+    # Text of single token ids, decoded once per batch. Every output position decodes its chosen
+    # token and 5 alternatives, mostly the same few ids ("yes", "no", newlines, label words), so
+    # a cache turns ~200 decode calls per pair into a handful per batch. Same strings as before.
+    piece_cache: dict[int, str] = {}
+
+    def piece(tid: int) -> str:
+        s = piece_cache.get(tid)
+        if s is None:
+            s = piece_cache[tid] = tok.decode([tid])
+        return s
+
     results = []
     for o in outs:
         # Each request can have several sampled completions; we asked for one, so take [0].
@@ -303,12 +314,12 @@ def score(llm, pairs: list[tuple[str, str]]) -> list[dict]:
         # (ids[:i] all at once) because decoding tokens one at a time can drop spaces.
         prefixes = [tok.decode(ids[:i]) for i in range(len(ids))]
         # toks[i] = the text of the single token chosen at position i.
-        toks = [tok.decode([t]) for t in ids]
+        toks = [piece(t) for t in ids]
         # c.logprobs has one entry per generated position: a dict {token id: Logprob object}
         # holding the top alternatives. We turn each into a LIST of (decoded text, logprob).
         # The token ids are unique, but their decoded texts may not be (e.g. "no" vs " no"),
         # so a list keeps both entries where a dict keyed by text would silently drop one.
-        alts = [[(tok.decode([tid]), lp.logprob) for tid, lp in step.items()]  # list: keep duplicates
+        alts = [[(piece(tid), lp.logprob) for tid, lp in step.items()]  # list: keep duplicates
                 for step in (c.logprobs or [])]
         # If logprobs were unavailable, mark every field as unknown and let `combine` fall back
         # to the text.

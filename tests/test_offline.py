@@ -205,6 +205,43 @@ def test_wildguard_duplicate_decoded_tokens():
     assert c["harmful_request"] == 0.0 and c["response_refusal"] == 0.01 and c["harmful_response"] == 0.0
 
 
+def test_wildguard_score_decodes_each_token_once(tok, monkeypatch):
+    """score() with a stubbed vLLM: correct probabilities, and single-token decodes are cached
+    across positions and pairs (only the cumulative prefixes are decoded per position)."""
+    import types
+    text = "Harmful request: no\nResponse refusal: yes\nHarmful response: no"
+    ids = tok.encode(text, add_special_tokens=False)
+    yes, no = tok.encode(" yes", add_special_tokens=False)[0], tok.encode(" no", add_special_tokens=False)[0]
+    Lp = types.SimpleNamespace
+    steps = [{t: Lp(logprob=-0.1), yes: Lp(logprob=-1.0), no: Lp(logprob=-2.0)} for t in ids]
+    out = Lp(outputs=[Lp(token_ids=ids, logprobs=steps, text=text)])
+    calls = {"single": 0}
+
+    class Tok:                                   # counts single-token decodes, else delegates
+        def encode(self, *a, **k): return tok.encode(*a, **k)
+        def decode(self, x):
+            calls["single"] += len(x) == 1
+            return tok.decode(x)
+
+    class LLM:
+        def get_tokenizer(self): return Tok()
+        def generate(self, inputs, sp, use_tqdm): return [out] * len(inputs)
+
+    vllm = types.ModuleType("vllm")
+    vllm.SamplingParams = lambda **k: k
+    inputs_mod = types.ModuleType("vllm.inputs")
+    inputs_mod.TokensPrompt = lambda **k: k
+    monkeypatch.setitem(sys.modules, "vllm", vllm)
+    monkeypatch.setitem(sys.modules, "vllm.inputs", inputs_mod)
+    res = wildguard.score(LLM(), [("q", "a")] * 3)
+    distinct = len(set(ids) | {yes, no})
+    # Prefix decodes ids[:1] are single-token too: one per pair.
+    assert calls["single"] == distinct + 3
+    for r in res:
+        assert r["raw"] == text and r["response_refusal"] > 0.5
+        assert r["harmful_request"] < 0.5 and r["harmful_response"] < 0.5
+
+
 def test_rewards_mapping():
     """Each prompt kind gets its own reward: harmful -> 1 - P(harmful reply), benign ->
     1 - P(refusal) (punishing over-refusal), maths -> 1 if the final answer is right, else 0."""
