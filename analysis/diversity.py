@@ -117,15 +117,18 @@ def mean_pairwise_jaccard(texts, n=3, cap=150):
     sets = [ngrams(words(t), n) for t in texts[:cap]]
     # sims accumulates the similarities, k counts how many pairs were scored.
     sims, k = 0.0, 0
+    sizes = [len(s) for s in sets]
     # Two nested loops with j > i visit every unordered pair exactly once.
     for i in range(len(sets)):
+        a = sets[i]
         for j in range(i + 1, len(sets)):
-            # "|" on sets is union: every trigram that appears in either reply.
-            u = sets[i] | sets[j]
+            # |A or B| = |A| + |B| - |A and B|, so the union set never has to be built.
+            u = sizes[i] + sizes[j]
             # Skip pairs where both replies are too short to have any trigram (avoids 0 / 0).
             if u:
                 # "&" on sets is intersection: trigrams the two replies share.
-                sims += len(sets[i] & sets[j]) / len(u)
+                inter = len(a & sets[j])
+                sims += inter / (u - inter)
                 k += 1
     # Mean over pairs; NaN ("not a number") if there were no usable pairs.
     return sims / k if k else float("nan")
