@@ -349,6 +349,32 @@ def test_logsumexp_rows_matches_full():
     assert torch.equal(g_full, g_rows)
 
 
+def test_stop_terms_matches_per_state_loop():
+    """The vectorised stop_terms gives exactly the per-state values and gradients."""
+    torch = pytest.importorskip("torch")
+    torch.manual_seed(0)
+    lp = torch.randn(3, 12, requires_grad=True)
+    lp_stop = torch.randn(3, 12, requires_grad=True)
+    mask = torch.zeros(3, 12)
+    mask[0, 2:10], mask[1, 4:12], mask[2, 1:3] = 1, 1, 1
+    states = [[2, 4, 6], [], [1]]
+
+    def loop():
+        out = []
+        for b, st in enumerate(states):
+            pos = mask[b].nonzero(as_tuple=True)[0]
+            cum = lp[b, pos].cumsum(0)
+            out.append(torch.stack([cum[m - 1] + lp_stop[b, pos[m]] for m in st] + [cum[-1]]))
+        return out
+
+    fast, ref = rl.stop_terms(lp, lp_stop, mask, states), loop()
+    assert all(torch.equal(a, b) for a, b in zip(fast, ref))
+    w = [torch.randn(len(v)) for v in ref]
+    g_fast = torch.autograd.grad(sum((v * c).sum() for v, c in zip(fast, w)), (lp, lp_stop))
+    g_ref = torch.autograd.grad(sum((v * c).sum() for v, c in zip(ref, w)), (lp, lp_stop))
+    assert all(torch.equal(a, b) for a, b in zip(g_fast, g_ref))
+
+
 # ------------------------------------------------------------------ model-level
 def test_kl_zero_and_logprob_shapes(tok):
     """Before any training the policy equals the reference, so the KL penalty is zero, and the

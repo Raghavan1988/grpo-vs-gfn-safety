@@ -1195,9 +1195,14 @@ def stop_terms(lp, lp_stop, mask, states: list[list[int]]):
     for b, st in enumerate(states):
         pos = mask[b].nonzero(as_tuple=True)[0]          # positions predicting reply tokens
         cum = lp[b, pos].cumsum(0)                       # log pi(c_1..c_j), j = 1..T
-        vals = [cum[m - 1] + lp_stop[b, pos[m]] for m in st]
-        vals.append(cum[-1])                             # the whole reply as generated
-        out.append(torch.stack(vals))
+        end = cum[-1:]                                   # the whole reply as generated
+        if not st:
+            out.append(end)
+            continue
+        # All states of the reply in one indexing op (one kernel, one autograd node) instead of
+        # a few per state: with 10-token states that is ~50 states per reply.
+        m = torch.tensor(st, dtype=torch.long, device=lp.device)
+        out.append(torch.cat([cum[m - 1] + lp_stop[b, pos[m]], end]))
     return out
 
 
