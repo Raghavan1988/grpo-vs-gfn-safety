@@ -719,9 +719,10 @@ def tb_seq_stats(model, seqs, pad_id, ref_ctx=None) -> dict:
     ntok = mask.sum(1).clamp(min=1.0)
     k3 = (k3_kl(ref, lp) * mask).sum(1) / ntok           # per-sequence mean k3 KL, logging only
     # (x * mask).sum(1) adds up the per-token logprobs over reply tokens only: the log of the
-    # probability of the whole reply (log of a product = sum of logs). .tolist() -> Python list.
-    return {"ref_sum": (ref * mask).sum(1).tolist(), "lp_sum": (lp * mask).sum(1).tolist(),
-            "ntok": ntok.tolist(), "kl": k3.tolist()}
+    # probability of the whole reply (log of a product = sum of logs). The four (B,) results are
+    # stacked into one (4, B) tensor so .tolist() copies them to Python in a single transfer.
+    rows = torch.stack([(ref * mask).sum(1), (lp * mask).sum(1), ntok, k3]).tolist()
+    return dict(zip(("ref_sum", "lp_sum", "ntok", "kl"), rows))
 
 
 def tb_deltas(lp_sum, ref_sum, ntok, rewards, tau, length_norm) -> list[float]:
