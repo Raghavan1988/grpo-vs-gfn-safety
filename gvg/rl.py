@@ -1033,6 +1033,18 @@ def clipped_step(opt, params, grad_clip: float) -> tuple[float, bool]:
     return gnorm, False
 
 
+def _sum_floats(scalars) -> float:
+    """Sum one-number tensors as Python floats, in order, with a single GPU-to-CPU copy.
+
+    Same result as `total += t.item()` in a loop, without waiting for the GPU at every step.
+    """
+    import torch
+    total = 0.0
+    for v in torch.stack(scalars).tolist():
+        total += v
+    return total
+
+
 def _check_skip_streak(streak: int, where: str):
     """Stop training after MAX_SKIPPED_UPDATES consecutive skipped updates (see above)."""
     # `streak` counts skipped updates in a row; the caller resets it to 0 after any good update.
@@ -1106,14 +1118,15 @@ def accumulate_tb_grads(model, seqs, rewards, cfg: GRPOConfig, pad_id, ref_ctx=N
     scaled = [reward_term(r, cfg) for r in rewards]          # r / tau unless log_reward
     deltas = tb_deltas(st["lp_sum"], st["ref_sum"], st["ntok"], scaled, 1.0, cfg.length_norm)
     centers = group_centers(deltas, K)
-    tb_loss = 0.0
+    losses = []
     pick = lambda xs, idx: [xs[i] for i in idx]      # the values of one micro-batch
     for idx in batches:
         loss = tb_microbatch_loss(model, pick(seqs, idx), pick(st["ref_sum"], idx),
                                   pick(st["ntok"], idx), pick(scaled, idx), pick(centers, idx),
                                   1.0, cfg.length_norm, pad_id, len(seqs))
         loss.backward()                              # accumulate gradients, as for GRPO
-        tb_loss += loss.item()
+        losses.append(loss.detach())                 # read after the loop: no GPU wait here
+    tb_loss = _sum_floats(losses)
     # Log-ratio log pi - log pi_ref per reply token, for monitoring drift.
     # own[i]: was sequence i sampled from the policy? The `if o` filters below keep only those.
     own = on_policy if on_policy is not None else [True] * len(seqs)
@@ -1268,7 +1281,7 @@ def accumulate_subtb_grads(model, seqs, rewards, prefix_rewards, states, cfg: GR
     deltas = tb_deltas(st["lp_sum"], st["ref_sum"], st["ntok"],
                        [reward_term(r, cfg) for r in rewards], 1.0, False)
     centers = group_centers(deltas, K)
-    total, end_resid = 0.0, 0.0
+    losses, ends_all = [], []
     for idx in batches:
         ids, att, mask, dev = _batch_tensors(model, pick(seqs, idx), pad_id)
         lp, lp_stop = token_and_stop_logprobs(model, ids, att, stop_id)
@@ -1285,11 +1298,17 @@ def accumulate_subtb_grads(model, seqs, rewards, prefix_rewards, states, cfg: GR
             v = pt[j] - ref_c[j] - rew_c[j]
             loss = loss + subtb_pair_loss(v, centers[i])
             ends.append(v[-1].detach())
-        # Logging only; one GPU-to-CPU copy per micro-batch instead of one per reply.
-        end_resid += sum((e - centers[i]) ** 2 for e, i in zip(torch.stack(ends).tolist(), idx))
+        ends_all.append(torch.stack(ends))           # logging only; read after the loop
         loss = loss / len(seqs)
         loss.backward()
-        total += loss.item()
+        losses.append(loss.detach())                 # read after the loop: no GPU wait here
+    total = _sum_floats(losses)
+    # One GPU-to-CPU copy for the whole step, summed per micro-batch in the same order as before.
+    end_resid = 0.0
+    flat_ends, k = torch.cat(ends_all).tolist(), 0
+    for idx in batches:
+        end_resid += sum((e - centers[i]) ** 2 for e, i in zip(flat_ends[k:k + len(idx)], idx))
+        k += len(idx)
     own = on_policy if on_policy is not None else [True] * len(seqs)
     lr_tok = [(l - f) / n for l, f, n, o in zip(st["lp_sum"], st["ref_sum"], st["ntok"], own) if o]
     kls = [k for k, o in zip(st["kl"], own) if o]
