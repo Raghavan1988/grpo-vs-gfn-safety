@@ -642,7 +642,8 @@ def full_reply(tokenizer, item: dict, completion_ids: list[int]) -> str:
     return item.get("prefill", "") + _decode(tokenizer, completion_ids)
 
 
-def grpo_microbatch_loss(model, seqs, adv, beta, pad_id, n_total, ref_ctx=None):
+def grpo_microbatch_loss(model, seqs, adv, beta, pad_id, n_total, ref_ctx=None,
+                         kl_as_tensor: bool = False):
     """Loss for one micro-batch, already scaled by len(seqs)/n_total (for accumulation).
 
     ref_ctx() returns a context manager under which the model computes reference logprobs
@@ -658,6 +659,8 @@ def grpo_microbatch_loss(model, seqs, adv, beta, pad_id, n_total, ref_ctx=None):
         n_total: number of sequences in the WHOLE step (e.g. 128). Dividing by it means the
             gradients of all micro-batches add up to the gradient of the average over all 128.
         ref_ctx: optional factory for the reference context (see adapter_ref_ctx).
+        kl_as_tensor: return kl_mean as a detached one-number tensor instead of a float, so the
+            caller can queue backward() without first waiting for the GPU (.item() would).
 
     Returns:
         (loss, kl_mean): a scalar tensor to call .backward() on, and the average per-token KL of
@@ -690,8 +693,8 @@ def grpo_microbatch_loss(model, seqs, adv, beta, pad_id, n_total, ref_ctx=None):
     # all micro-batches then equals the gradient of the mean over all n_total sequences.
     loss = seq_loss.sum() / n_total
     # Average KL (for logging); .item() turns a one-number tensor into a Python float.
-    kl_mean = ((kl * mask).sum(1) / ntok).mean().item()
-    return loss, kl_mean
+    kl_mean = ((kl.detach() * mask).sum(1) / ntok).mean()
+    return loss, (kl_mean if kl_as_tensor else kl_mean.item())
 
 
 def tb_seq_stats(model, seqs, pad_id, ref_ctx=None) -> dict:
@@ -1050,17 +1053,23 @@ def accumulate_grpo_grads(model, seqs, adv, cfg: GRPOConfig, pad_id, ref_ctx=Non
         (kl, extra): the mean per-token KL over sequences (logged), and {"pad_frac": fraction
         of processed positions that were padding}.
     """
+    import torch
     batches = microbatch_indices(seqs, cfg.micro_batch, cfg.sort_by_length)
     # Running sum of (micro-batch mean KL x micro-batch size), turned into a mean at the end.
-    kl_sum = 0.0
+    # The per-micro-batch KLs stay on the GPU and are copied to Python once, after the last
+    # backward(): an .item() per micro-batch would stall the CPU before queuing each backward.
+    kls = []
     for idx in batches:
         # [seqs[i] for i in idx] picks this micro-batch's sequences (and their advantages).
         loss, kl = grpo_microbatch_loss(model, [seqs[i] for i in idx], [adv[i] for i in idx],
-                                        cfg.beta, pad_id, len(seqs), ref_ctx)
+                                        cfg.beta, pad_id, len(seqs), ref_ctx, kl_as_tensor=True)
         # Backpropagation: compute d(loss)/d(parameter) for every trainable parameter.
         loss.backward()
-        # kl is this micro-batch's mean; weight it by its size so the result is the mean over
-        # sequences even when the last micro-batch is smaller.
+        kls.append(kl)
+    # Each kl is its micro-batch's mean; weight it by its size so the result is the mean over
+    # sequences even when the last micro-batch is smaller. Summed in Python, in order, as before.
+    kl_sum = 0.0
+    for kl, idx in zip(torch.stack(kls).tolist(), batches):
         kl_sum += kl * len(idx)
     return kl_sum / len(seqs), {"pad_frac": padding_fraction(seqs, batches)}
 
