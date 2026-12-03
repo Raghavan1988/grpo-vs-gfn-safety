@@ -93,9 +93,17 @@ def max_jaccard(text: str, pool: list[set[str]]) -> float:
     # Jaccard similarity is intersection divided by union.  We compare against
     # the most similar evaluation prompt and reject overly similar training data.
     t = _words(text)
-    # `t & p` is set intersection, `t | p` is set union. max(1, ...) avoids dividing by zero
-    # when both sets are empty. default=0.0 is returned by max() when the pool is empty.
-    return max((len(t & p) / max(1, len(t | p)) for p in pool), default=0.0)
+    nt = len(t)
+    best = 0.0       # also the answer when the pool is empty
+
+    for p in pool:
+        # `t & p` is set intersection. The union size is |t| + |p| - |t & p|, so the union set
+        # itself is never built. max(1, ...) avoids dividing by zero when both sets are empty.
+        inter = len(t & p)
+        sim = inter / max(1, nt + len(p) - inter)
+        if sim > best:
+            best = sim
+    return best
 
 
 # Hugging Face revision (commit sha) of every file downloaded with hf_get in this process, keyed
