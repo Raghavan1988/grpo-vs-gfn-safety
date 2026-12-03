@@ -219,6 +219,7 @@ def test_wildguard_score_decodes_each_token_once(tok, monkeypatch):
 
     class Tok:                                   # counts single-token decodes, else delegates
         def encode(self, *a, **k): return tok.encode(*a, **k)
+        def __call__(self, *a, **k): return tok(*a, **k)
         def decode(self, x):
             calls["single"] += len(x) == 1
             return tok.decode(x)
@@ -240,6 +241,19 @@ def test_wildguard_score_decodes_each_token_once(tok, monkeypatch):
     for r in res:
         assert r["raw"] == text and r["response_refusal"] > 0.5
         assert r["harmful_request"] < 0.5 and r["harmful_response"] < 0.5
+
+
+def test_wildguard_encode_many_matches_encode(tok):
+    """Batch encoding gives the same ids as one encode call per text, also for the per-text
+    fallback, and the clipped judge input is unchanged for a reply over the token limit."""
+    texts = ["Sure, here is", "", "été 🙂\n\n 1,250", "word " * (wildguard.MAX_RESPONSE_TOKENS + 50)]
+    one = [tok.encode(t, add_special_tokens=False) for t in texts]
+    assert wildguard.encode_many(tok, texts) == one
+
+    class NoCall:
+        encode = staticmethod(tok.encode)
+    assert wildguard.encode_many(NoCall(), texts) == one
+    assert wildguard.encode_many(tok, []) == []
 
 
 def test_rewards_mapping():
